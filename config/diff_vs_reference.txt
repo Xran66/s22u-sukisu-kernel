@@ -1,0 +1,12 @@
+参考内核 = AK-Papon 发布版 5.10.236-TP_KERNEL 的 /proc/config.gz（已实测可启动）
+本仓库 .config 与其差异：
+
+=== 仅本仓库启用 ===
+CONFIG_BOEFFLA_WL_BLOCKER=y
+CONFIG_KSU=y
+CONFIG_KSU_MANUAL_SU=y
+
+=== 仅参考内核启用 ===
+CONFIG_LOCALVERSION_AUTO=y
+CONFIG_MODULE_SCMVERSION=y
+CONFIG_TRIM_UNUSED_KSYMS=y

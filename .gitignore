@@ -1,0 +1,8 @@
+out/
+out_bad/
+.git_bak/
+*.tmp
+*.o
+*.ko
+*.a
+.vscode/
