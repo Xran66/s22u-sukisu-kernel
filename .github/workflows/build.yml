@@ -39,6 +39,31 @@ jobs:
       - name: 📥 Checkout
         uses: actions/checkout@v5
 
+      - name: 🧹 Free disk space (清理无用组件腾空间给 swap)
+        run: |
+          echo "--- 清理前 ---"
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /opt/microsoft 2>/dev/null || true
+          sudo apt-get clean
+          echo "--- 清理后 ---"
+          df -h /
+
+      - name: 💽 Setup swap (创建 16G swap，LTO 链接需要 ~26G 内存)
+        run: |
+          set -euo pipefail
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          sudo sysctl -w vm.swappiness=80
+          echo "--- 内存/交换 ---"
+          free -h
+          df -h /
+
       - name: 🛠 Install dependencies (安装依赖)
         run: |
           sudo apt-get remove -y needrestart 2>/dev/null || true
@@ -117,6 +142,8 @@ jobs:
           mkdir -p out
           export PATH="$PWD/.toolchain/clang12/bin:/usr/lib/ccache:$PATH"
           clang --version | head -1
+          echo "=== 编译前内存/交换（LTO 阶段需 ~26G 虚拟内存）==="
+          free -h
           echo "=== 开始编译（输出实时显示，最后 40 行见末尾汇总）==="
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
                O=out -j$(nproc) CC="ccache clang" Image 2>&1 | tee /tmp/build.log
