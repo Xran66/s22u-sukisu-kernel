@@ -26,6 +26,10 @@ env:
   CLANG_VER: clang-r416183b
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+concurrency:
+  group: kernel-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build kernel Image
@@ -109,12 +113,17 @@ jobs:
 
       - name: 🔨 Build Image (编译内核)
         run: |
-          set -euo pipefail
+          set -o pipefail
           mkdir -p out
           export PATH="$PWD/.toolchain/clang12/bin:/usr/lib/ccache:$PATH"
           clang --version | head -1
+          echo "=== 开始编译（输出实时显示，最后 40 行见末尾汇总）==="
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
-               O=out -j$(nproc) CC="ccache clang" Image 2>&1 | tail -n 60
+               O=out -j$(nproc) CC="ccache clang" Image 2>&1 | tee /tmp/build.log
+          echo "=== 构建结束，末尾 40 行 ==="
+          tail -n 40 /tmp/build.log
+          echo "=== 错误统计 ==="
+          grep -icE ' error:|Error [0-9]' /tmp/build.log || true
           ls -lh out/arch/arm64/boot/Image
           echo "--- 校验 ---"
           strings out/arch/arm64/boot/Image | grep -c 'KernelSU' || true
