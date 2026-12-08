@@ -98,6 +98,7 @@ jobs:
       - name: 🧾 Prepare config (准备编译配置)
         run: |
           set -euo pipefail
+          mkdir -p out
           cp config/s22u_defconfig out/.config
           export PATH="$PWD/.toolchain/clang12/bin:$PATH"
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
@@ -109,6 +110,7 @@ jobs:
       - name: 🔨 Build Image (编译内核)
         run: |
           set -euo pipefail
+          mkdir -p out
           export PATH="$PWD/.toolchain/clang12/bin:/usr/lib/ccache:$PATH"
           clang --version | head -1
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \

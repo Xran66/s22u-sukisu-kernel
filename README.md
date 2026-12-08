@@ -144,3 +144,43 @@ config/s22u_defconfig            最终 .config
 config/diff_vs_reference.txt     与参考内核配置的全部差异
 patches/                         改动清单
 ```
+
+## 云构建（GitHub Actions + ccache）
+
+`.github/workflows/build.yml` 会在以下情况自动构建：推送改动到 `drivers/kernelsu/**`、`config/**`、`arch/**`、`scripts/**` 或工作流本身；也可在 Actions 页面手动 `Run workflow`。
+
+缓存策略（参考 `Xran66/Build_Lenovo_sm8750`）：
+
+| 缓存 | key | 内容 |
+|---|---|---|
+| 工具链 | `toolchain-clang-r416183b-v1` | `.toolchain/`（clang 12.0.5，约 1.4G） |
+| 编译产物 | `ccache-s22u-<run_id>`（restore-keys `ccache-s22u-`） | `~/.ccache_s22u`，上限 5G，开启压缩与 sloppiness |
+
+所以**第一次**构建约 25~35 分钟（含下载工具链），之后命中缓存可压到 10 分钟以内。
+
+产物：Actions artifact `Image-s22u-sukisu`（内核 Image，约 41M）。
+
+### 本地打包成可刷 boot
+
+```bash
+# 下载 artifact 里的 Image 后
+magiskboot unpack boot_stock.img
+cp Image kernel
+magiskboot repack boot_stock.img boot_new.img
+# TWRP:
+dd if=/tmp/boot_new.img of=/dev/block/by-name/boot bs=4194304 conv=fsync
+```
+
+## 钩子后端的选择（关键）
+
+SukiSU 的 `builtin-new` 分支把钩子做成了显式选项，这台设备必须这么选：
+
+```
+CONFIG_KSU=y
+CONFIG_KSU_LSM_SECURITY_HOOKS=y          # security_add_hooks，改 .data 钩子链表
+# CONFIG_KSU_TAMPER_SYSCALL_TABLE is not set   # 改 sys_call_table → KDP 会拦
+# CONFIG_KSU_HACK_ARM64_BRANCH_LINK is not set # 改内核代码段 → KDP 会拦
+# CONFIG_KSU_SUSFS is not set                  # 需要 susfs4ksu 内核补丁
+```
+
+原因见上文 KDP 那节：三星把内核页表托管给 EL2 的微 hypervisor，运行期任何改页表/改 text 的动作都会触发 `KDP Call failed` 硬复位。
