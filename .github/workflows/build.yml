@@ -1,0 +1,134 @@
+name: Build_S22U_Kernel
+
+permissions:
+  contents: read
+  actions: write
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_clean:
+        description: "🧹 忽略 ccache 缓存，全量重编"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - 'drivers/kernelsu/**'
+      - 'config/**'
+      - 'arch/**'
+      - 'crypto/fips140.h'
+      - 'scripts/**'
+      - '.github/workflows/**'
+
+env:
+  CLANG_VER: clang-r416183b
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: Build kernel Image
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v5
+
+      - name: 🛠 Install dependencies (安装依赖)
+        run: |
+          sudo apt-get remove -y needrestart 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex libssl-dev libelf-dev ccache lz4 zstd xz-utils \
+            python3 python-is-python3 rsync cpio kmod device-tree-compiler
+
+      - name: 🧰 Restore toolchain cache (恢复工具链缓存)
+        id: toolchain-restore
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ github.workspace }}/.toolchain
+          key: toolchain-${{ env.CLANG_VER }}-v1
+
+      - name: 📥 Download clang-r416183b (下载与原厂一致的 clang 12.0.5)
+        if: ${{ steps.toolchain-restore.outputs.cache-matched-key == '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p .toolchain/clang12
+          echo "从 AOSP 下载 ${{ env.CLANG_VER }} ..."
+          curl -fL --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android12-release/${{ env.CLANG_VER }}.tar.gz" \
+            -o clang.tar.gz
+          tar -xzf clang.tar.gz -C .toolchain/clang12
+          rm -f clang.tar.gz
+          .toolchain/clang12/bin/clang --version | head -1
+
+      - name: 💾 Save toolchain cache (保存工具链缓存)
+        if: ${{ steps.toolchain-restore.outputs.cache-matched-key == '' }}
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ github.workspace }}/.toolchain
+          key: toolchain-${{ env.CLANG_VER }}-v1
+
+      - name: ⚙️ ccache config (配置 ccache)
+        run: |
+          echo "CCACHE_DIR=$HOME/.ccache_s22u" >> $GITHUB_ENV
+          echo "CCACHE_MAXSIZE=5G" >> $GITHUB_ENV
+          echo "CCACHE_COMPILERCHECK=none" >> $GITHUB_ENV
+          echo "CCACHE_NOHASHDIR=true" >> $GITHUB_ENV
+          echo "CCACHE_BASEDIR=${{ github.workspace }}" >> $GITHUB_ENV
+          mkdir -p "$HOME/.ccache_s22u"
+          ccache -M 5G
+          ccache -o compression=true
+          ccache -o sloppiness=file_stat_matches,include_file_ctime,include_file_mtime,time_macros
+          df -h
+
+      - name: 📥 Restore ccache (恢复编译缓存)
+        id: ccache-restore
+        if: ${{ !inputs.force_clean }}
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-s22u-${{ github.run_id }}
+          restore-keys: |
+            ccache-s22u-
+      - name: 📊 ccache status (缓存状态)
+        run: ccache -s
+
+      - name: 🧾 Prepare config (准备编译配置)
+        run: |
+          set -euo pipefail
+          cp config/s22u_defconfig out/.config
+          export PATH="$PWD/.toolchain/clang12/bin:$PATH"
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+               O=out olddefconfig
+          echo "--- 关键配置 ---"
+          grep -E '^CONFIG_KSU=|^CONFIG_KSU_LSM_SECURITY_HOOKS|CONFIG_KSU_TAMPER|CONFIG_KSU_HACK|CONFIG_SHADOW_CALL_STACK|CONFIG_STRICT_KERNEL_RWX' out/.config
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- O=out -s kernelrelease
+
+      - name: 🔨 Build Image (编译内核)
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/.toolchain/clang12/bin:/usr/lib/ccache:$PATH"
+          clang --version | head -1
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+               O=out -j$(nproc) CC="ccache clang" Image 2>&1 | tail -n 60
+          ls -lh out/arch/arm64/boot/Image
+          echo "--- 校验 ---"
+          strings out/arch/arm64/boot/Image | grep -c 'KernelSU' || true
+          strings out/arch/arm64/boot/Image | grep -oE '5\.10\.209[^ ]*' | head -1
+          ccache -s
+
+      - name: 💾 Save ccache (保存编译缓存)
+        if: always() && !inputs.force_clean
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-s22u-${{ github.run_id }}
+
+      - name: 📤 Upload Image
+        uses: actions/upload-artifact@v5
+        with:
+          name: Image-s22u-sukisu
+          path: out/arch/arm64/boot/Image
+          if-no-files-found: error
