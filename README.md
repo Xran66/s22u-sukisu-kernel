@@ -184,3 +184,30 @@ CONFIG_KSU_LSM_SECURITY_HOOKS=y          # security_add_hooks，改 .data 钩子
 ```
 
 原因见上文 KDP 那节：三星把内核页表托管给 EL2 的微 hypervisor，运行期任何改页表/改 text 的动作都会触发 `KDP Call failed` 硬复位。
+
+## 为什么换成 KernelSU-Next（而不是 SukiSU）
+
+实测结论：**这台设备上 SukiSU 无法工作，与配置无关，是架构冲突。**
+
+三星 KDP/RKP 跑在 EL2 微 hypervisor 里，用 ARM64 Stage-2 页表把内核 `.text` / `.rodata` /
+`sys_call_table` / 页表页 / `.kdp_ro` 设为**硬件级只读**。EL1 即使把 Stage-1 改成可写，
+EL2 依然拦截 —— 表现为「没有 oops、直接看门狗复位」。
+
+| 方案 | 是否写只读内存 | 本机结果 |
+|---|---|---|
+| SukiSU（原始版） | 改 `sys_call_table[read]` | 2.38s 挂 |
+| SukiSU `builtin-new` | 改 selinux LSM hook 槽位（`patch_ro_slot`→`vmap` 可写别名） | 3.58s 挂 |
+| **KernelSU-Next** | **一处都不写**，只用 `security_add_hooks` + `register_kprobe` | ✅ 可用（TP 内核实证） |
+
+关键实证：TP 内核 `UH=y / RKP=y / KDP=y / DEFEX=y / FIVE=y / PROCA=y` **全开**，
+KernelSU-Next 照样 `su` 正常。所以**不需要关 KDP**。
+
+若将来确实要关（为了 SukiSU 的隐藏功能），正确做法是源码级 `# CONFIG_UH is not set`
+（级联关掉 RKP/KDP，`.uh_ro`/`.kdp_ro` 段与 `init_cred_kdp` 一并消失），
+**不能只关 KDP** —— 半关闭会让 `init_task.cred` 仍指向只读段里的 `init_cred_kdp`，
+变成 `TZBSP_ERR_FATAL_NON_SECURE_WDT` 看门狗复位。参考 fei-ke/samsung-lkm-boot-patcher 的 TECH.md。
+
+### KSU 版本号
+
+`drivers/kernelsu/Makefile` 已把 `KSU_VERSION` 固定为 **12490**：上游在没有 `.git` 时会回退
+到 11998，而管理器 v1.0.5 要求 >= 12430，会提示「内核过旧」。12490 与已验证可用的 TP 内核一致。
