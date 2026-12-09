@@ -186,6 +186,21 @@ dd if=boot-s22u-sukisu.img of=/dev/block/by-name/boot bs=4194304 conv=fsync
 repack 时会打印 `unexpected ASN.1 DER tag ... VBMETA`，属正常现象——原厂 AVB 签名残留在镜像尾部，
 本机 `vbmeta` 已 disable，不影响启动。
 
+### 可选功能（手动 Run workflow 时勾选）
+
+| 输入 | CONFIG | 集成方式 |
+|---|---|---|
+| `kpm` | `CONFIG_KPM=y` | SukiSU KPM 内核补丁模块，驱动 Makefile 原生支持（5.10+ 才编译） |
+| `susfs` | `CONFIG_KSU_SUSFS=y` | 自动拉取 susfs4ksu `gki-android12-5.10` 补丁并集成：`patch --fuzz=5` 应用 28 个 diff（三星定制树与原版 GKI 有行偏移，git apply 会失败），拷贝 `fs/susfs.c`、`include/linux/susfs{,_def}.h` |
+| `nomount` | `CONFIG_NOMOUNT=y` | 运行 maxsteeel/nomount 的 `kernel/setup.sh`（fs/nomount + fs/Makefile + fs/Kconfig），配合其 Metamodule 使用，模块挂载改为 VFS 注入 |
+
+要点：
+
+* 未勾选任何功能 → 产物名 `boot-s22u-sukisu-base`；勾选后追加 `-kpm` / `-susfs` / `-nomount` 后缀，避免混淆。
+* SUSFS 启用后 SukiSU 的钩子后端自动切换为 **susfs inline hooks**（susfs4ksu 补丁打进 `fs/exec.c`、`fs/namei.c`、`kernel/sys.c` 等源码的静态调用点），不再走自身的 kprobes / syscall table / branch-link 钩子。这是编译期静态代码，不会触发 KDP。
+* `build_dev` 分支已随 SukiSU-Ultra 改名 SukiSU-Nova 而消失（现有分支：`main` / `dev` / `builtin` / `builtin-new`）；本仓库内置的 `builtin-new` 驱动原生含 `CONFIG_KSU_SUSFS` 条件编译，因此 SUSFS 只需内核侧补丁 + CONFIG，无需切换驱动分支。
+* SUSFS/NoMount 的组合需实机验证（root 状态、模块挂载、Banking app），理论无 KDP 风险。
+
 ### 仓库里的 boot/ 目录
 
 | 文件 | 说明 |

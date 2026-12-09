@@ -12,6 +12,21 @@ on:
         required: false
         default: false
         type: boolean
+      kpm:
+        description: "KPM 内核补丁模块 (CONFIG_KPM)"
+        required: false
+        default: false
+        type: boolean
+      susfs:
+        description: "SUSFS 隐藏 (自动应用 susfs4ksu gki-android12-5.10 补丁)"
+        required: false
+        default: false
+        type: boolean
+      nomount:
+        description: "NoMount VFS 注入 (maxsteeel/nomount)"
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
@@ -125,6 +140,61 @@ jobs:
       - name: 📊 ccache status (缓存状态)
         run: ccache -s
 
+      - name: 🧩 Optional features (KPM / SUSFS / NoMount)
+        env:
+          KPM_EN: ${{ inputs.kpm == true }}
+          SUSFS_EN: ${{ inputs.susfs == true }}
+          NOMOUNT_EN: ${{ inputs.nomount == true }}
+        run: |
+          set -euo pipefail
+          : > /tmp/frag.cfg
+          TAG=""
+          if [ "$KPM_EN" = "true" ]; then
+            echo "CONFIG_KPM=y" >> /tmp/frag.cfg
+            TAG="$TAG-kpm"
+            echo "[+] KPM: enabled (CONFIG_KPM=y)"
+          fi
+          if [ "$SUSFS_EN" = "true" ]; then
+            git clone --depth 1 -b gki-android12-5.10 \
+              https://gitlab.com/simonpunk/susfs4ksu.git /tmp/susfs4ksu
+            echo "--- 应用 susfs 内核补丁 ---"
+            # 三星定制树与原版 GKI 有行偏移，GNU patch 的 fuzz 才能干净应用
+            patch -p1 --forward --fuzz=5 --batch \
+              < /tmp/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android12-5.10.patch
+            cp /tmp/susfs4ksu/kernel_patches/fs/susfs.c fs/
+            cp /tmp/susfs4ksu/kernel_patches/include/linux/susfs.h \
+               /tmp/susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
+            ls -l fs/susfs.c include/linux/susfs.h
+            {
+              echo "CONFIG_KSU_SUSFS=y"
+              echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y"
+              echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y"
+              echo "CONFIG_KSU_SUSFS_SUS_PATH=y"
+              echo "CONFIG_KSU_SUSFS_SUS_MAP=y"
+              echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y"
+              echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y"
+              echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y"
+              echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y"
+              echo "CONFIG_KSU_SUSFS_OPEN_REDIRECT=y"
+              echo "CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y"
+              echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y"
+            } >> /tmp/frag.cfg
+            TAG="$TAG-susfs"
+            echo "[+] SUSFS: kernel patch applied, source copied"
+          fi
+          if [ "$NOMOUNT_EN" = "true" ]; then
+            git clone https://github.com/maxsteeel/nomount.git /tmp/nomount
+            echo "--- 集成 NoMount (fs/nomount) ---"
+            bash /tmp/nomount/kernel/setup.sh
+            echo "CONFIG_NOMOUNT=y" >> /tmp/frag.cfg
+            TAG="$TAG-nomount"
+            echo "[+] NoMount: integrated (v2.x), CONFIG_NOMOUNT=y"
+          fi
+          [ -z "$TAG" ] && TAG="-base"
+          echo "ARTIFACT_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "=== fragment (/tmp/frag.cfg) ==="
+          cat /tmp/frag.cfg
+
       - name: 🧾 Prepare config (准备编译配置)
         run: |
           set -euo pipefail
@@ -135,6 +205,14 @@ jobs:
                O=out olddefconfig
           echo "--- 关键配置 ---"
           grep -E '^CONFIG_KSU=|^CONFIG_KSU_LSM_SECURITY_HOOKS|CONFIG_KSU_TAMPER|CONFIG_KSU_HACK|CONFIG_SHADOW_CALL_STACK|CONFIG_STRICT_KERNEL_RWX|^CONFIG_LTO|^CONFIG_CFI_CLANG' out/.config
+          # 合并可选功能 fragment（KPM/SUSFS/NoMount），无功能时空文件跳过
+          if [ -s /tmp/frag.cfg ]; then
+            echo "--- 合并可选功能 fragment ---"
+            ./scripts/kconfig/merge_config.sh -m out/.config /tmp/frag.cfg
+            make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
+            echo "--- 功能选项确认 ---"
+            grep -E '^CONFIG_KPM|^CONFIG_KSU_SUSFS|^CONFIG_NOMOUNT' out/.config || true
+          fi
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- O=out -s kernelrelease
 
       - name: 🔨 Build Image (编译内核)
@@ -200,7 +278,7 @@ jobs:
       - name: 📤 Upload boot.img
         uses: actions/upload-artifact@v5
         with:
-          name: boot-s22u-sukisu
+          name: boot-s22u-sukisu${{ env.ARTIFACT_TAG }}
           path: |
             pkg/boot-s22u-sukisu.img
             pkg/boot-s22u-sukisu.img.md5
@@ -210,6 +288,6 @@ jobs:
       - name: 📤 Upload Image
         uses: actions/upload-artifact@v5
         with:
-          name: Image-s22u-sukisu
+          name: Image-s22u-sukisu${{ env.ARTIFACT_TAG }}
           path: out/arch/arm64/boot/Image
           if-no-files-found: error
