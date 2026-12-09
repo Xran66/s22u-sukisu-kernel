@@ -27,6 +27,11 @@ on:
         required: false
         default: false
         type: boolean
+      nobti:
+        description: "关闭内核 BTI（KPM hook 与 BTI 冲突时的对照开关）"
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
@@ -137,6 +142,12 @@ jobs:
             echo "CONFIG_KPM=y" >> /tmp/frag.cfg
             TAG="$TAG-kpm"
             echo "[+] KPM: enabled (CONFIG_KPM=y)"
+            # BTI 说明：kpimg hook stub 无 bti landing pad，BTI 内核下间接跳转
+            # 到 stub 产生 SIGILL -> el1_inv bad mode（12-09 实机 panic 实证）。
+            # KPM 与 BTI 不兼容，二选一。
+            echo "[!] KPM needs CONFIG_ARM64_BTI_KERNEL=n, force-disabling BTI"
+            echo "CONFIG_ARM64_BTI_KERNEL=n" >> /tmp/frag.cfg
+            TAG="$TAG-nobti"
           fi
           if [ "$SUSFS_EN" = "true" ]; then
             git clone --depth 1 -b gki-android12-5.10 \
