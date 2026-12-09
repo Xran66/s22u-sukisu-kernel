@@ -159,6 +159,11 @@ jobs:
             cp /tmp/susfs4ksu/kernel_patches/fs/susfs.c fs/
             cp /tmp/susfs4ksu/kernel_patches/include/linux/susfs.h \
                /tmp/susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
+            # susfs4ksu 5.10 patch 的 OPEN_REDIRECT 代码引用了 VMA_PAD_START，
+            # 该宏属于 6.x 页大小迁移特性（include/linux/pgsize_migration_inline.h），
+            # 5.10 GKI 没有。按上游语义回退：无 padding 时 end 取原 vma->vm_end
+            # （WildKernels GKI_KernelSU_SUSFS 同款处理）。
+            printf '#ifndef VMA_PAD_START\n#define VMA_PAD_START(vma) ((vma)->vm_end)\n#endif\n' >> include/linux/susfs_def.h
             ls -l fs/susfs.c include/linux/susfs.h
             {
               echo "CONFIG_KSU_SUSFS=y"
