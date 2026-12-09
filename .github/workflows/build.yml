@@ -200,6 +200,11 @@ jobs:
           rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
           cp -a /tmp/sukisu_src/kernel/. drivers/kernelsu/
+          # 新版驱动引用 <uapi/*.h>（policy/feature.h 等），头文件在仓库顶层 uapi/
+          # 和 kernel/include/uapi/；补 include 路径保证 builtin 编译可解析
+          [ -d /tmp/sukisu_src/uapi ] && cp -a /tmp/sukisu_src/uapi drivers/kernelsu/uapi
+          grep -q "kernelsu/include" drivers/kernelsu/Makefile || \
+            sed -i '1a ccflags-y += -I$(srctree)/drivers/kernelsu/include -I$(srctree)/drivers/kernelsu' drivers/kernelsu/Makefile
           echo "[+] drivers/kernelsu <- SukiSU-Nova@$BR ($(ls drivers/kernelsu | wc -l) entries)"
           grep -qE "^config KSU_SUSFS" drivers/kernelsu/Kconfig && echo "[+] Kconfig 含 KSU_SUSFS 声明" || echo "[?] Kconfig 无 KSU_SUSFS 声明"
           [ -z "$TAG" ] && TAG="-base"
