@@ -119,9 +119,9 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-s22u-${{ github.run_id }}
+          key: ccache-s22u-thin-${{ github.run_id }}
           restore-keys: |
-            ccache-s22u-
+            ccache-s22u-thin-
       - name: 📊 ccache status (缓存状态)
         run: ccache -s
 
@@ -134,7 +134,7 @@ jobs:
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
                O=out olddefconfig
           echo "--- 关键配置 ---"
-          grep -E '^CONFIG_KSU=|^CONFIG_KSU_LSM_SECURITY_HOOKS|CONFIG_KSU_TAMPER|CONFIG_KSU_HACK|CONFIG_SHADOW_CALL_STACK|CONFIG_STRICT_KERNEL_RWX' out/.config
+          grep -E '^CONFIG_KSU=|^CONFIG_KSU_LSM_SECURITY_HOOKS|CONFIG_KSU_TAMPER|CONFIG_KSU_HACK|CONFIG_SHADOW_CALL_STACK|CONFIG_STRICT_KERNEL_RWX|^CONFIG_LTO|^CONFIG_CFI_CLANG' out/.config
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- O=out -s kernelrelease
 
       - name: 🔨 Build Image (编译内核)
@@ -163,7 +163,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-s22u-${{ github.run_id }}
+          key: ccache-s22u-thin-${{ github.run_id }}
 
       - name: 📦 Pack boot.img (原厂 ramdisk + 新内核，直接可刷)
         run: |
