@@ -55,30 +55,8 @@ jobs:
       - name: 📥 Checkout
         uses: actions/checkout@v5
 
-      - name: 🧹 Free disk space (清理无用组件腾空间给 swap)
-        run: |
-          echo "--- 清理前 ---"
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-                      /usr/share/swift /opt/microsoft 2>/dev/null || true
-          sudo apt-get clean
-          echo "--- 清理后 ---"
-          df -h /
-
-      - name: 💽 Setup swap (创建 16G swap，LTO 链接需要 ~26G 内存)
-        run: |
-          set -euo pipefail
-          sudo swapoff -a || true
-          sudo rm -f /swapfile
-          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          sudo sysctl -w vm.swappiness=80
-          echo "--- 内存/交换 ---"
-          free -h
-          df -h /
+      # ThinLTO 链接峰值内存 ~10-12G，runner 的 15G RAM 足够，不再建 16G swap；
+      # 磁盘清理改为编译时后台执行（学习 Build_Lenovo_sm8750），不阻塞前置步骤
 
       - name: 🛠 Install dependencies (安装依赖)
         run: |
@@ -128,14 +106,24 @@ jobs:
           ccache -o sloppiness=file_stat_matches,include_file_ctime,include_file_mtime,time_macros
           df -h
 
+      - name: 🏷 Compute cache variant (按可选功能区分缓存变体)
+        run: |
+          V=""
+          [ "${{ inputs.kpm == true }}" = "true" ] && V="$V-kpm"
+          [ "${{ inputs.susfs == true }}" = "true" ] && V="$V-susfs"
+          [ "${{ inputs.nomount == true }}" = "true" ] && V="$V-nomount"
+          echo "CACHE_VARIANT=$V" >> "$GITHUB_ENV"
+          echo "缓存变体: ${V:-(无)}"
+
       - name: 📥 Restore ccache (恢复编译缓存)
         id: ccache-restore
         if: ${{ !inputs.force_clean }}
         uses: actions/cache/restore@v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-s22u-thin-${{ github.run_id }}
+          key: ccache-s22u-thin${{ env.CACHE_VARIANT }}-${{ github.run_id }}
           restore-keys: |
+            ccache-s22u-thin${{ env.CACHE_VARIANT }}-
             ccache-s22u-thin-
       - name: 📊 ccache status (缓存状态)
         run: ccache -s
@@ -218,10 +206,15 @@ jobs:
       - name: 🔨 Build Image (编译内核)
         run: |
           set -o pipefail
+          echo "BUILD_START=$(date +%s)" >> "$GITHUB_ENV"
+          # 编译期间后台清理 runner 预装组件腾磁盘（不阻塞编译）
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+                      /usr/share/swift /opt/microsoft >/dev/null 2>&1 &
           mkdir -p out
           export PATH="$PWD/.toolchain/clang12/bin:/usr/lib/ccache:$PATH"
           clang --version | head -1
-          echo "=== 编译前内存/交换（LTO 阶段需 ~26G 虚拟内存）==="
+          echo "=== 编译前内存（ThinLTO 链接峰值 ~10-12G，无需 swap）==="
           free -h
           echo "=== 开始编译（输出实时显示，最后 40 行见末尾汇总）==="
           make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
@@ -236,12 +229,66 @@ jobs:
           strings out/arch/arm64/boot/Image | grep -oE '5\.10\.209[^ ]*' | head -1
           ccache -s
 
+      - name: ⏱ Calculate build time (计算编译耗时)
+        run: |
+          END=$(date +%s)
+          echo "BUILD_TIME=$((END - BUILD_START))" >> "$GITHUB_ENV"
+          echo "编译耗时: $((END - BUILD_START)) 秒"
+
+      - name: 🩹 Apply KPM kernel patch (KPM 构建后修补 Image)
+        if: ${{ inputs.kpm == true }}
+        run: |
+          set -euo pipefail
+          IMG=out/arch/arm64/boot/Image
+          [ -f "$IMG" ] || { echo "::error::Image not found"; exit 1; }
+          curl -fLSs https://github.com/SukiSU-Ultra/SukiSU_KernelPatch_patch/releases/download/0.14.0/kptools-linux -o kptools
+          curl -fLSs https://github.com/SukiSU-Ultra/SukiSU_KernelPatch_patch/releases/download/0.14.0/kpimg -o kpimg
+          chmod +x kptools
+          echo "=== kptools patch（0.14.0 supercall 桥接，新版 KSU 只能配它）==="
+          ./kptools -p -s 123 -i "$IMG" -k kpimg -o oImage
+          [ -f oImage ] || { echo "::error::KPM patch failed (no oImage)"; exit 1; }
+          mv oImage "$IMG"
+          if grep -qa "sukisu_kpm_supercall_install" "$IMG"; then
+            echo "[OK] sukisu_kpm_supercall_install present — KPM will work"
+          else
+            echo "::error::Image 里没有 sukisu_kpm_supercall_install，KPM 不会工作"; exit 1
+          fi
+          ls -lh "$IMG"
+
       - name: 💾 Save ccache (保存编译缓存)
-        if: always() && !inputs.force_clean
+        if: ${{ always() && !inputs.force_clean && (env.BUILD_TIME > 480 || steps.ccache-restore.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@v5
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-s22u-thin-${{ github.run_id }}
+          key: ccache-s22u-thin${{ env.CACHE_VARIANT }}-${{ github.run_id }}
+
+      - name: 🧹 Clean old ccache (清理同名前缀的旧缓存)
+        if: ${{ !inputs.force_clean && env.BUILD_TIME > 480 }}
+        uses: actions/github-script@v8
+        env:
+          PREFIX: ccache-s22u-thin${{ env.CACHE_VARIANT }}-
+          CURRENT_KEY: ccache-s22u-thin${{ env.CACHE_VARIANT }}-${{ github.run_id }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const prefix = process.env.PREFIX;
+            const currentKey = process.env.CURRENT_KEY;
+            let page = 1, deleted = 0;
+            while (true) {
+              const response = await github.rest.actions.getActionsCacheList({ owner, repo, per_page: 100, page });
+              const caches = response.data.actions_caches || [];
+              if (caches.length === 0) break;
+              for (const cache of caches) {
+                if (cache.key.startsWith(prefix) && cache.key !== currentKey) {
+                  core.info(`Deleting cache: ${cache.key} (ID: ${cache.id})`);
+                  await github.rest.actions.deleteActionsCacheById({ owner, repo, cache_id: cache.id });
+                  deleted++;
+                }
+              }
+              if (caches.length < 100) break;
+              page++;
+            }
+            core.info(`已删除 ${deleted} 个旧缓存`);
 
       - name: 📦 Pack boot.img (原厂 ramdisk + 新内核，直接可刷)
         run: |
