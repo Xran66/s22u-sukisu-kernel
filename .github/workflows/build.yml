@@ -189,10 +189,18 @@ jobs:
                O=out olddefconfig
           echo "--- 关键配置 ---"
           grep -E '^CONFIG_KSU=|^CONFIG_KSU_LSM_SECURITY_HOOKS|CONFIG_KSU_TAMPER|CONFIG_KSU_HACK|CONFIG_SHADOW_CALL_STACK|CONFIG_STRICT_KERNEL_RWX|^CONFIG_LTO|^CONFIG_CFI_CLANG' out/.config
-          # 合并可选功能 fragment（KPM/SUSFS/NoMount），无功能时空文件跳过
+          # 合并可选功能 fragment（KPM/SUSFS/NoMount），无功能时空文件跳过。
+          # 不用 merge_config.sh：它会把结果写到源树根的 .config，触发
+          # "The source tree is not clean" 拒绝 O= 构建。这里直接删旧行再追加，
+          # Kconfig 解析时新行生效，随后 olddefconfig 补全依赖。
           if [ -s /tmp/frag.cfg ]; then
             echo "--- 合并可选功能 fragment ---"
-            ./scripts/kconfig/merge_config.sh -m out/.config /tmp/frag.cfg
+            rm -f .config
+            while IFS= read -r line; do
+              key="${line%%=*}"; key="${key#CONFIG_}"
+              sed -i "/^# CONFIG_${key} is not set$/d; /^CONFIG_${key}=/d" out/.config
+              echo "$line" >> out/.config
+            done < /tmp/frag.cfg
             make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
             echo "--- 功能选项确认 ---"
             grep -E '^CONFIG_KPM|^CONFIG_KSU_SUSFS|^CONFIG_NOMOUNT' out/.config || true
