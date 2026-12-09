@@ -207,8 +207,15 @@ jobs:
           # 构建时实时拉取，不缓存分支文件；仓库内置快照会被覆盖
           BR=main
           [ "$SUSFS_EN" = "true" ] && BR=builtin-new
-          echo "--- 同步 SukiSU 驱动源 (分支: $BR) ---"
-          git clone --depth 1 -b "$BR" https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/sukisu_src
+          # susfs 版驱动锁定 commit：上游重构频繁（preinit runner 构建方式
+          # 短时间内从 runner.elf incbin 改为 runner_xxd.h），固定到已验证
+          # 完整的提交；改动此 SHA 即可升级驱动。
+          KSU_DRIVER_SHA=builtin-new-5a3ec4145059ed2c4f22c70a16a28a616e104c33
+          echo "--- 同步 SukiSU 驱动源 (分支: $BR, 锁定: $KSU_DRIVER_SHA) ---"
+          git init -q /tmp/sukisu_src
+          git -C /tmp/sukisu_src remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
+          git -C /tmp/sukisu_src fetch -q --depth 1 origin "$KSU_DRIVER_SHA"
+          git -C /tmp/sukisu_src checkout -q FETCH_HEAD
           rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
           cp -a /tmp/sukisu_src/kernel/. drivers/kernelsu/
