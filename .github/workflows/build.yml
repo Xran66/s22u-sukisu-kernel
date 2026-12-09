@@ -185,6 +185,18 @@ jobs:
             TAG="$TAG-nomount"
             echo "[+] NoMount: integrated (v2.x), CONFIG_NOMOUNT=y"
           fi
+
+          # ---- SukiSU 驱动分支：susfs=builtin-new(new)，无 susfs=main ----
+          # 构建时实时拉取，不缓存分支文件；仓库内置快照会被覆盖
+          BR=main
+          [ "$SUSFS_EN" = "true" ] && BR=builtin-new
+          echo "--- 同步 SukiSU 驱动源 (分支: $BR) ---"
+          git clone --depth 1 -b "$BR" https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/sukisu_src
+          rm -rf drivers/kernelsu
+          mkdir -p drivers/kernelsu
+          cp -a /tmp/sukisu_src/kernel/. drivers/kernelsu/
+          echo "[+] drivers/kernelsu <- SukiSU-Nova@$BR ($(ls drivers/kernelsu | wc -l) entries)"
+          grep -qE "^config KSU_SUSFS" drivers/kernelsu/Kconfig && echo "[+] Kconfig 含 KSU_SUSFS 声明" || echo "[?] Kconfig 无 KSU_SUSFS 声明"
           [ -z "$TAG" ] && TAG="-base"
           echo "ARTIFACT_TAG=$TAG" >> "$GITHUB_ENV"
           echo "=== fragment (/tmp/frag.cfg) ==="
