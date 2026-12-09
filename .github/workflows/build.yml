@@ -210,8 +210,8 @@ jobs:
           # susfs 版驱动锁定 commit：上游重构频繁（preinit runner 构建方式
           # 短时间内从 runner.elf incbin 改为 runner_xxd.h），固定到已验证
           # 完整的提交；改动此 SHA 即可升级驱动。
-          KSU_DRIVER_SHA=builtin-new-5a3ec4145059ed2c4f22c70a16a28a616e104c33
-          echo "--- 同步 SukiSU 驱动源 (分支: $BR, 锁定: $KSU_DRIVER_SHA) ---"
+          KSU_DRIVER_SHA=5a3ec4145059ed2c4f22c70a16a28a616e104c33
+          echo "--- 同步 SukiSU 驱动源 (分支: $BR, 锁定 commit: ${KSU_DRIVER_SHA:0:9}) ---"
           git init -q /tmp/sukisu_src
           git -C /tmp/sukisu_src remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
           git -C /tmp/sukisu_src fetch -q --depth 1 origin "$KSU_DRIVER_SHA"
