@@ -147,7 +147,7 @@ patches/                         改动清单
 
 ## 云构建（GitHub Actions + ccache）
 
-`.github/workflows/build.yml` 会在以下情况自动构建：推送改动到 `drivers/kernelsu/**`、`config/**`、`arch/**`、`scripts/**` 或工作流本身；也可在 Actions 页面手动 `Run workflow`。
+`.github/workflows/build.yml` 会在以下情况自动构建：推送改动到 `drivers/kernelsu/**`、`config/**`、`arch/**`、`scripts/**`、`boot/**` 或工作流本身；也可在 Actions 页面手动 `Run workflow`。
 
 缓存策略（参考 `Xran66/Build_Lenovo_sm8750`）：
 
@@ -158,18 +158,40 @@ patches/                         改动清单
 
 所以**第一次**构建约 25~35 分钟（含下载工具链），之后命中缓存可压到 10 分钟以内。
 
-产物：Actions artifact `Image-s22u-sukisu`（内核 Image，约 41M）。
+产物（两个 artifact）：
 
-### 本地打包成可刷 boot
+| artifact | 内容 | 用途 |
+|---|---|---|
+| `boot-s22u-sukisu` | `boot-s22u-sukisu.img`（96M）、`.img.md5`、`boot-s22u-sukisu.tar.md5` | **直接刷机** |
+| `Image-s22u-sukisu` | 裸内核 `Image`（约 41M） | 自行打包 / 调试 |
+
+`boot.img` 由 CI 自动合成（与原机已验证镜像逐字节一致）：
 
 ```bash
-# 下载 artifact 里的 Image 后
-magiskboot unpack boot_stock.img
-cp Image kernel
-magiskboot repack boot_stock.img boot_new.img
-# TWRP:
-dd if=/tmp/boot_new.img of=/dev/block/by-name/boot bs=4194304 conv=fsync
+xz -dc boot/boot_stock.img.xz > boot_stock.img   # 原厂 S9080ZHS9EYC1 boot 分区
+magiskboot unpack boot_stock.img                 # 取 header + 原厂 ramdisk
+cp out/arch/arm64/boot/Image kernel              # 换成新内核
+magiskboot repack boot_stock.img boot-s22u-sukisu.img
 ```
+
+刷写方式：
+
+* **Odin**：`AP` 槽选 `boot-s22u-sukisu.tar.md5`（已追加 md5 校验）
+* **TWRP / root shell**：
+
+```bash
+dd if=boot-s22u-sukisu.img of=/dev/block/by-name/boot bs=4194304 conv=fsync
+```
+
+repack 时会打印 `unexpected ASN.1 DER tag ... VBMETA`，属正常现象——原厂 AVB 签名残留在镜像尾部，
+本机 `vbmeta` 已 disable，不影响启动。
+
+### 仓库里的 boot/ 目录
+
+| 文件 | 说明 |
+|---|---|
+| `boot/boot_stock.img.xz` | 原厂 `S9080ZHS9EYC1` boot 分区（96M，xz 后 15M），提供 header 与原厂 ramdisk |
+| `boot/magiskboot` | 静态链接 x86_64 magiskboot（取自 Magisk v28.1），CI 内做 unpack/repack |
 
 ## 钩子后端的选择（关键）
 

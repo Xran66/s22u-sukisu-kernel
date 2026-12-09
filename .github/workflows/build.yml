@@ -20,6 +20,7 @@ on:
       - 'arch/**'
       - 'crypto/fips140.h'
       - 'scripts/**'
+      - 'boot/**'
       - '.github/workflows/**'
 
 env:
@@ -163,6 +164,48 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-s22u-${{ github.run_id }}
+
+      - name: 📦 Pack boot.img (原厂 ramdisk + 新内核，直接可刷)
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          xz -dc boot/boot_stock.img.xz > pkg/boot_stock.img
+          chmod +x boot/magiskboot
+          cd pkg
+          echo "=== 解包原厂 boot（取 header + 原厂 ramdisk）==="
+          ../boot/magiskboot unpack boot_stock.img >/dev/null
+          cp ../out/arch/arm64/boot/Image kernel
+          echo "=== magiskboot repack（原厂 ramdisk + 新内核）==="
+          ../boot/magiskboot repack boot_stock.img boot-s22u-sukisu.img
+          ls -lh boot-s22u-sukisu.img
+          echo "=== 结构校验 ==="
+          python3 - <<'PY'
+          import struct, os
+          d = open('boot-s22u-sukisu.img','rb').read(4096)
+          assert d[:8] == b'ANDROID!', 'bad magic'
+          ks, rs = struct.unpack('<II', d[8:16])
+          img = os.path.getsize('kernel')
+          print(f'magic=OK header_ver={struct.unpack("<I", d[40:44])[0]} kernel={ks} ramdisk={rs}')
+          print(f'Image size={img}')
+          assert ks == img, f'kernel size mismatch: {ks} != {img}'
+          print('boot.img OK')
+          PY
+          md5sum boot-s22u-sukisu.img | tee boot-s22u-sukisu.img.md5
+          echo "=== 打包 Odin 可刷 tar.md5 ==="
+          tar -H ustar -cf boot-s22u-sukisu.tar boot-s22u-sukisu.img
+          md5sum -t boot-s22u-sukisu.tar >> boot-s22u-sukisu.tar
+          mv boot-s22u-sukisu.tar boot-s22u-sukisu.tar.md5
+          ls -lh boot-s22u-sukisu.*
+
+      - name: 📤 Upload boot.img
+        uses: actions/upload-artifact@v5
+        with:
+          name: boot-s22u-sukisu
+          path: |
+            pkg/boot-s22u-sukisu.img
+            pkg/boot-s22u-sukisu.img.md5
+            pkg/boot-s22u-sukisu.tar.md5
+          if-no-files-found: error
 
       - name: 📤 Upload Image
         uses: actions/upload-artifact@v5
