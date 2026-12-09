@@ -156,6 +156,18 @@ jobs:
             # 三星定制树与原版 GKI 有行偏移，GNU patch 的 fuzz 才能干净应用
             patch -p1 --forward --fuzz=5 --batch \
               < /tmp/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android12-5.10.patch
+            # 修复 fuzz 误放位：5.10 patch 的 copy_mnt_ns hunk（CL_COPY_MNT_NS）
+            # 被 fuzz 匹配到 do_new_mount 区域（copy_flags 未声明 -> 编译失败）。
+            # 删除误植入块，插入 copy_mnt_ns 中 copy_tree 调用前的正确位置。
+            sed -i '/#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT/{N;N;/copy_flags |= CL_COPY_MNT_NS/d}' fs/namespace.c
+            awk '/new = copy_tree\(old, old->mnt.mnt_root, copy_flags\);/ && !d {
+              print "#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT";
+              print "\tcopy_flags |= CL_COPY_MNT_NS;";
+              print "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT";
+              d=1
+            }
+            { print }' fs/namespace.c > fs/namespace.c.new && mv fs/namespace.c.new fs/namespace.c
+            grep -n "CL_COPY_MNT_NS" fs/namespace.c | tail -2
             cp /tmp/susfs4ksu/kernel_patches/fs/susfs.c fs/
             cp /tmp/susfs4ksu/kernel_patches/include/linux/susfs.h \
                /tmp/susfs4ksu/kernel_patches/include/linux/susfs_def.h include/linux/
