@@ -203,18 +203,19 @@ jobs:
             echo "[+] NoMount: integrated (v2.x), CONFIG_NOMOUNT=y"
           fi
 
-          # ---- SukiSU 驱动分支：susfs=builtin-new(new)，无 susfs=main ----
-          # 构建时实时拉取，不缓存分支文件；仓库内置快照会被覆盖
+          # ---- SukiSU 驱动分支：无 susfs=main(kprobes 钩子)，有 susfs=builtin-new ----
+          # 构建时实时拉取分支 HEAD，不缓存分支文件；仓库内置快照会被覆盖
+          #
+          # 钩子说明（本机已关闭 KDP/RKP，无需 LSM hooks）：
+          #   - main 分支：KSU depends on KPROBES && EXT4_FS，走 kprobes 钩子；
+          #     Kconfig 中不存在 CONFIG_KSU_LSM_SECURITY_HOOKS，olddefconfig 后 LSM hooks 自动关闭。
+          #   - builtin-new 分支：内置 susfs，默认 CONFIG_KSU_LSM_SECURITY_HOOKS=y。
           BR=main
           [ "$SUSFS_EN" = "true" ] && BR=builtin-new
-          # susfs 版驱动锁定 commit：上游重构频繁（preinit runner 构建方式
-          # 短时间内从 runner.elf incbin 改为 runner_xxd.h），固定到已验证
-          # 完整的提交；改动此 SHA 即可升级驱动。
-          KSU_DRIVER_SHA=5a3ec4145059ed2c4f22c70a16a28a616e104c33
-          echo "--- 同步 SukiSU 驱动源 (分支: $BR, 锁定 commit: ${KSU_DRIVER_SHA:0:9}) ---"
+          echo "--- 同步 SukiSU 驱动源 (分支: $BR, HEAD) ---"
           git init -q /tmp/sukisu_src
           git -C /tmp/sukisu_src remote add origin https://github.com/SukiSU-Nova/SukiSU-Nova.git
-          git -C /tmp/sukisu_src fetch -q --depth 1 origin "$KSU_DRIVER_SHA"
+          git -C /tmp/sukisu_src fetch -q --depth 1 origin "$BR"
           git -C /tmp/sukisu_src checkout -q FETCH_HEAD
           rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
