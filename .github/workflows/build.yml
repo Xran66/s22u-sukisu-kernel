@@ -220,9 +220,23 @@ jobs:
           rm -rf drivers/kernelsu
           mkdir -p drivers/kernelsu
           cp -a /tmp/sukisu_src/kernel/. drivers/kernelsu/
-          # 新版驱动引用 <uapi/*.h>（policy/feature.h 等），头文件在仓库顶层 uapi/
-          # 和 kernel/include/uapi/；补 include 路径保证 builtin 编译可解析
-          [ -d /tmp/sukisu_src/uapi ] && cp -a /tmp/sukisu_src/uapi drivers/kernelsu/uapi
+          # uapi 头文件布局因分支而异：
+          #  - builtin-new: kernel/include/uapi 是真实目录，上面的 cp 已带齐
+          #  - main: kernel/include/uapi 是指向 ../../uapi 的符号链接，cp -a 后失效
+          #          (drivers/kernelsu/include/uapi -> drivers/uapi 不存在)，
+          #          runner.c 的 #include "uapi/supercall.h" 会报 file not found，
+          #          进而 runner.elf 也编不出，blob.S 的 .incbin 跟着失败。
+          # 顶层 uapi/ 是真实头文件源，补到两个 include 根下确保都能解析。
+          if [ -d /tmp/sukisu_src/uapi ]; then
+            mkdir -p drivers/kernelsu/uapi
+            cp -a /tmp/sukisu_src/uapi/. drivers/kernelsu/uapi/
+            if [ ! -f drivers/kernelsu/include/uapi/supercall.h ]; then
+              rm -rf drivers/kernelsu/include/uapi
+              mkdir -p drivers/kernelsu/include/uapi
+              cp -a /tmp/sukisu_src/uapi/. drivers/kernelsu/include/uapi/
+            fi
+            echo "[+] uapi headers synced (supercall.h -> include/uapi)"
+          fi
           grep -q "kernelsu/include" drivers/kernelsu/Makefile || \
             sed -i '1a ccflags-y += -I$(srctree)/drivers/kernelsu/include -I$(srctree)/drivers/kernelsu' drivers/kernelsu/Makefile
           echo "[+] drivers/kernelsu <- SukiSU-Nova@$BR ($(ls drivers/kernelsu | wc -l) entries)"
